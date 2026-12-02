@@ -144,11 +144,11 @@ gamma=100                   #determines the friction coefficient gamma (choose b
 dt=min(0.001,0.01/gamma)    #timestep in s
 if brownian:                #Brownian dynamics requires a smaller timestep
     dt=0.0001
-fs=[3,6]#[3,4,5,6]                #number of arms of the star (functionality). This is also an example of vector of parameters for multiple simulations
+fs=[3]#[3,6]#[3,4,5,6]                #number of arms of the star (functionality). This is also an example of vector of parameters for multiple simulations
 r_ints=[0]#[4,5,6,7,8,9,10,12,14,16,18,20]          #calculation of effective interaction between stars in sigma. If r_int>0, this automatically sets mol=2, gh=0, rconf=0, fixes the core positions and outputs their forces
 contact=1                   #if 1, introduces contact friction between particles and walls
 rolling=1                   #if 1, introduce rolling friction in the system
-d_pass=[0.01, 0.03,0.05,0.07,0.1,0.15,0.2]                #if >0, introduce passive particles to be captured by the stars
+d_pass=[0.07]#[0.01, 0.03,0.05,0.07,0.1,0.15,0.2]                #if >0, introduce passive particles to be captured by the stars
 r_pass=5/sigma             #radius of passive particles
 Dt_pass=[0.015]               #traslational diffusion of passive particles
 gam_pass=[30]                  #friction coefficient of passive particles
@@ -156,18 +156,20 @@ kn_pass=1e5
 en_pass=50.0
 kt_pass=1e6
 et_pass=0.1             #10 maximizes
-mu_pass=10.0
+mu_pass=0.0             #10
 kr_pass=1e5
 er_pass=50.0
-mr_pass=1.0
+mr_pass=0.2             #1.0
+mu_pass_wall=.0#1.5           #friction coefficient between passive particles and confinement wall
+mr_pass_wall=.0#1.0           #rolling friction coefficient between passive particles and confinement wall
 epsattr = [0]#,.02,.05,.1]
 rcutattr = [1.5]#,2,3,4,5]
 epsattra = [0]#[1]             #attraction between active monomers (type 3)
 rcutattra = [3]
-cap_pe = [35/sigma,47/sigma]
+cap_pe = [47/sigma]#[35/sigma,47/sigma]
 core_pe = [0]
-Drotfactors = [1.0,2.0,1.0]         #multiplies the rotational diffusion of passive particles
-exppass = [True,True,False]  #if True (and cap_pe>0), use experimental rotational parameters for passive particles; zipped with Drotfactors
+Drotfactors = [2.0]#[1.0,2.0,1.0]         #multiplies the rotational diffusion of passive particles
+exppass = [True]#[True,True,False]  #if True (and cap_pe>0), use experimental rotational parameters for passive particles; zipped with Drotfactors
 
 
 
@@ -177,6 +179,8 @@ qos='normal' #'boost_qos_lprod'
 project='INF26_biophys'
 mode="prod"#"test"#"prod"
 
+
+assert len(Drotfactors) == len(exppass), "Drotfactors and exppass must have the same length"
 
 Nsims=1
 if Nsims==1:
@@ -199,14 +203,14 @@ for seed in seeds:
                                         for rcutatta in rcutattra:
                                             for cppe in cap_pe:
                                                 for crpe in core_pe:
-                                                  for Drotf, exppas in zip(Drotfactors, exppass, strict=True):
+                                                  for Drotf, exppas in zip(Drotfactors, exppass):
                                                     details = {"n_beads": nval, "n_mol": n_mol,"functionality": fval,
                                                                 "r_core": r_core, "peclet":peclet, "r_conf":r_conf, "r_bond":r_bond, "r_cbond":r_cbond,
                                                                 "r_int":rint, "d_pass":d_pas, "r_pass":r_pass, "Dt_pass":Dt_pas, "gam_pass":gam_pas,
                                                                 "kn_pass":kn_pass, "en_pass":en_pass, "kt_pass":kt_pass, "et_pass":et_pass, "mu_pass":mu_pass,
-                                                                "kr_pass":kr_pass, "er_pass":er_pass, "mr_pass":mr_pass, "cap_pe":cppe, "core_pe":crpe,"seed_start": seed, "ghost":gh,
+                                                                "kr_pass":kr_pass, "er_pass":er_pass, "mr_pass":mr_pass, "mu_pass_wall":mu_pass_wall, "mr_pass_wall":mr_pass_wall, "cap_pe":cppe, "core_pe":crpe,"seed_start": seed, "ghost":gh,
                                                                 "brownian":brownian, "Dr":Dr, "Dt":Dt, "gamma":gamma, "contact":contact, "rolling":rolling, "epsattr":epsatt, "rcutattr":rcutatt, "epsattra":epsatta, "rcutattra":rcutatta, "Drotfactor":Drotf, "exppass":exppas, "mode":mode}
 
                                                     job_maker(details,mode=mode)
-                                                    #job_executer(details, time="01:00:00",ncpus=2)
-                                                    job_submitter(details)
+                                                    job_executer(details, time="01:00:00",ncpus=2)
+                                                    #job_submitter(details)

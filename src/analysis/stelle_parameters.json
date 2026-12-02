@@ -25,6 +25,8 @@
     "kr_pass": 1e5,
     "er_pass": 50,
     "mr_pass": 1,
+    "mu_pass_wall": 1.5,
+    "mr_pass_wall": 1,
     "epsattr": 0,
     "rcutattr": 3,
     "epsattra": 0,

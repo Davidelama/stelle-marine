@@ -453,6 +453,8 @@ class LammpsLangevinInput:
         self.krp = self.details["kr_pass"]
         self.erp = self.details["er_pass"]
         self.mrp = self.details["mr_pass"]
+        self.mupwall = self.details.get("mu_pass_wall", 1.5)
+        self.mrpwall = self.details.get("mr_pass_wall", self.mrp)
         self.epsattr = self.details["epsattr"] * self.details["gamma"]
         self.rcutattr = self.details["rcutattr"]
         self.attraction=0
@@ -479,9 +481,11 @@ class LammpsLangevinInput:
         self.contact = int(self.details["contact"])
         self.rolling=""
         self.rollingpass = ""
+        self.rollingpasswall = ""
         if self.details["rolling"]:
             self.rolling = "rolling sds ${kn} ${en} 1.0"
             self.rollingpass = f"rolling sds {self.krp:.0f} {self.erp:.1f} {self.mrp:.1f}"
+            self.rollingpasswall = f"rolling sds {self.krp:.0f} {self.erp:.1f} {self.mrpwall:.1f}"
         self.dtmove = timestep
         self.tmove = 1e5#10*int(1/timestep)
         self.t_force_dump = 1e4

@@ -337,6 +337,8 @@ def get_details(name):
     Drotfactor = 1.0
     exppass = True
     mode = "prod"
+    mu_pass_wall = 1.5
+    mr_pass_wall = None
     brownian = False
     contact = False
     seed_start = None
@@ -383,13 +385,13 @@ def get_details(name):
             kt_pass = float(re.findall(r"[-+]?\d*\.\d+|\d+", el)[0])
         if "etp" in el:
             et_pass = float(re.findall(r"[-+]?\d*\.\d+|\d+", el)[0])
-        if "mup" in el:
+        if re.match(r"mup[-+\d.]", el):
             mu_pass = float(re.findall(r"[-+]?\d*\.\d+|\d+", el)[0])
         if "krp" in el:
             kr_pass = float(re.findall(r"[-+]?\d*\.\d+|\d+", el)[0])
         if "erp" in el:
             er_pass = float(re.findall(r"[-+]?\d*\.\d+|\d+", el)[0])
-        if "mrp" in el:
+        if re.match(r"mrp[-+\d.]", el):
             mr_pass = float(re.findall(r"[-+]?\d*\.\d+|\d+", el)[0])
         if "cpp" in el:
             cap_pe = float(re.findall(r"[-+]?\d*\.\d+|\d+", el)[0])
@@ -406,12 +408,19 @@ def get_details(name):
             Drotfactor = float(re.findall(r"[-+]?\d*\.\d+|\d+", el)[0])
         if el == "noexp":
             exppass = False
+        if re.match(r"mupw[-+\d.]", el):
+            mu_pass_wall = float(re.findall(r"[-+]?\d*\.\d+|\d+", el)[0])
+        if re.match(r"mrpw[-+\d.]", el):
+            mr_pass_wall = float(re.findall(r"[-+]?\d*\.\d+|\d+", el)[0])
         if el == "video":
             mode = "test"
         if "ctc" in el:
             contact = True
         if "rll" in el:
             rolling = True
+
+    if mr_pass_wall is None:
+        mr_pass_wall = mr_pass
 
     details = {"n_beads": n_beads, "n_mol": n_mol, "functionality": functionality,
                "r_core": r_core, "r_bond":r_bond, "r_cbond":r_cbond, "r_conf": r_conf,
@@ -420,7 +429,8 @@ def get_details(name):
                "kn_pass":kn_pass, "en_pass":en_pass, "kt_pass":kt_pass, "et_pass":et_pass, "mu_pass":mu_pass,
                "kr_pass":kr_pass, "er_pass":er_pass, "mr_pass":mr_pass, "cap_pe":cap_pe, "core_pe":core_pe, "seed_start": seed_start,"ghost": ghost,
                "contact":contact,"rolling":rolling,"epsattr":epsattr,"rcutattr":rcutattr,"epsattra":epsattra,"rcutattra":rcutattra,
-               "Drotfactor":Drotfactor, "exppass":exppass, "mode":mode}
+               "Drotfactor":Drotfactor, "exppass":exppass, "mode":mode,
+               "mu_pass_wall":mu_pass_wall, "mr_pass_wall":mr_pass_wall}
     # print(details)
     return details
 
@@ -502,6 +512,13 @@ def get_name(details, prefix=True):
             suff += f"_Rotf{Drotfactor:.2f}"
         if not details.get("exppass", True):
             suff += "_noexp"
+        if details["contact"] > 0 and details["r_conf"] > 0:
+            mu_pass_wall = details.get("mu_pass_wall", 1.5)
+            if mu_pass_wall != 1.5:
+                suff += f"_mupw{mu_pass_wall:.1f}"
+            mr_pass_wall = details.get("mr_pass_wall", mr_pass)
+            if details["rolling"] > 0 and mr_pass_wall != mr_pass:
+                suff += f"_mrpw{mr_pass_wall:.1f}"
     if details.get("mode", "prod") == "test":
         suff += "_video"
     if not prefix:
