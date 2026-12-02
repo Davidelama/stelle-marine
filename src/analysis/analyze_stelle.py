@@ -12,6 +12,7 @@ sys.path.insert(0, str(root_dir / 'src'))
 cmod = 2 #use weighted center of mass
 
 from stelle.analysis_pipeline import AnalysisPipeline
+from stelle.stelle_analysis import MarItrProp
 
 if __name__ == '__main__':
     input_dir = root_dir / 'data/01_raw/stelle'
@@ -33,7 +34,24 @@ if __name__ == '__main__':
             out_files = list(out.glob('*'))
             files_pqt = list(out.glob('*.pqt'))
             if len(out_files)>0: #1000 or (p_details["r_int"]!=0) or (p_details["en_pass"]>1) or (p_details["d_pass"]==0):# or (p_details["n_mol"]<2) or (p_details["r_int"]>0):# or (p_details["functionality"]!=15) or (p_details["n_beads"] !=3)
-                print(f'---Analysis of {sim} already performed, skipping.')
+                # Already analysed: only redo what is outdated or missing
+                updated = False
+                if pipeline.static_arm_ete_outdated(output_dir):
+                    print(f'---Recomputing arm_ete of {sim}.')
+                    pipeline.update_arm_ete(output_dir)
+                    updated = True
+                # for several stars, add the interaction quantities that are missing
+                missing = pipeline.missing_interaction_properties(output_dir) if p_details["n_mol"] > 1 else []
+                if len(missing) == len(MarItrProp.QUANTITIES):
+                    print(f'---No interaction file for {sim}, computing interaction properties.')
+                    pipeline.save_interaction_properties(output_dir)
+                    updated = True
+                elif missing:
+                    print(f'---Adding {", ".join(missing)} to {sim}.')
+                    pipeline.update_interaction_properties(output_dir, missing)
+                    updated = True
+                if not updated:
+                    print(f'---Analysis of {sim} already performed, skipping.')
             else:
                 pipeline.save_interaction_properties(output_dir)
                 pipeline.save_static_properties(output_dir)

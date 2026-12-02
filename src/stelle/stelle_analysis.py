@@ -60,9 +60,7 @@ class MarStatProp:
     @property
     def arm_ete(self):
         if self._arm_ete is None:
-            all_mols = self.cgtraj.groupby(["timestep", "mol_id"])
-            self._arm_ete = all_mols.apply(arm_ete_func)
-            self._arm_ete.rename("arm_ete", inplace=True)
+            self._arm_ete = arm_ete_from_arms(self.cgtraj)
         return self._arm_ete
 
     @property
@@ -104,17 +102,25 @@ class MarItrProp:
     cm =: 0->center of core, cm =: 1->geometric cm ,cm =: 2->weighted cm
     """
 
-    def __init__(self, cgtraj, core_traj, details):
+    QUANTITIES = ("hull_intersection", "contact_ratio", "close_ratio", "wrap_angle")
+
+    def __init__(self, cgtraj, core_traj, details, quantities=QUANTITIES, cdf=True):
+        """
+        quantities: per-frame quantities to compute (columns of itr_data)
+        cdf: also compute the core distances and forces (itr_data.cdf), needs core_traj
+        """
         self.cgtraj = cgtraj.loc[cgtraj["type"] %2 ==1].copy()
-        self.core_traj = core_traj.copy()
+        self.core_traj = core_traj.copy() if core_traj is not None else None
         self.details = details
         self.cgtraj = arm_definer(self.cgtraj, self.details).copy()
         self._contact_ratio = None
         self._close_ratio = None
         self._hull_intersection = None
+        self._wrap_angle = None
         self._core_dist_force = None
-        self.itr_data = pd.merge(self.hull_intersection,pd.merge(self.contact_ratio, self.close_ratio,on=["timestep"]),on=["timestep"])
-        self.itr_data.cdf = self.core_dist_force.copy()
+        self.itr_data = pd.concat([getattr(self, q) for q in quantities], axis=1)
+        if cdf:
+            self.itr_data.cdf = self.core_dist_force.copy()
 
     @property
     def contact_ratio(self):
@@ -139,6 +145,14 @@ class MarItrProp:
             self._hull_intersection = all_mols.apply(hull_func, self.details)
             self._hull_intersection.rename("hull_intersection", inplace=True)
         return self._hull_intersection
+
+    @property
+    def wrap_angle(self):
+        if self._wrap_angle is None:
+            all_mols = self.cgtraj.groupby(["timestep"])
+            self._wrap_angle = all_mols.apply(wrap_func, self.details)
+            self._wrap_angle.rename("wrap_angle", inplace=True)
+        return self._wrap_angle
 
     @property
     def core_dist_force(self):
@@ -219,10 +233,24 @@ def arm_gyr_func(grp):
     arm_sqdist=grp.loc[grp["arm"]!=0].groupby(["arm"], group_keys=False).apply(cm_dist,center=1)
     return (np.sqrt(arm_sqdist.mean().mean()))
 
-def arm_ete_func(grp):
-    ctr = grp.loc[grp['at_id'] == 1].head(1)[["x", "y"]]
-    arm_ete=grp.loc[grp["arm"]!=0].groupby(["arm"], group_keys=False).apply(ete,ctr)
-    return (np.sqrt(arm_ete.mean().mean()))
+def compute_arm_ete(traj, details):
+    """arm_ete per frame and star (as in MarStatProp), from a raw trajectory."""
+    return arm_ete_from_arms(arm_definer(traj.loc[traj["type"] % 2 == 1].copy(), details))
+
+def arm_ete_from_arms(cgtraj):
+    """
+    arm_ete per frame and star from a trajectory with arm labels (arm_definer): root mean square,
+    over the arms of the star, of the distance between the core and the arm tip (highest at_id).
+    Indexed by (timestep, mol_id).
+    """
+    cg = cgtraj.reset_index()
+    cores = cg[cg.type == 1].groupby(["timestep", "mol_id"])[["x", "y"]].first()
+    mono = cg[cg.arm != 0]
+    tips = mono.loc[mono.groupby(["timestep", "arm"]).at_id.idxmax()]
+    ctr = cores.loc[pd.MultiIndex.from_arrays([tips.timestep, tips.mol_id])].values
+    d2 = (tips.x.values - ctr[:, 0])**2 + (tips.y.values - ctr[:, 1])**2
+    d2 = pd.Series(d2, index=pd.MultiIndex.from_arrays([tips.timestep, tips.mol_id]))
+    return np.sqrt(d2.groupby(level=["timestep", "mol_id"]).mean()).rename("arm_ete")
 
 def form_func(grp):
     vals=50 #50 was the original value
@@ -287,6 +315,48 @@ def clr_func(grp,details):
             rclose+=(np.sum(dist_jk<dist_close)/dist_jk.size-rclose)/count
     return rclose
 
+def wrap_geometry(grp, dist_contact=1.5):
+    """
+    Wrapping of one frame. For an ordered pair of stars (A, B): the beads of A closer than
+    dist_contact to any bead of B, and the angle around the core of B that they cover, i.e.
+    2*pi minus the largest angular gap between them (~0 when the stars touch on one side, up to
+    2*pi when A surrounds B). Returns the pair with the largest angle as a dict with keys
+    wrapper, wrapped (mol ids), points (touching beads of the wrapper), core (core of the wrapped
+    star), start (angle where the covered arc starts, counterclockwise) and angle; None if no
+    star touches another with at least two beads.
+    """
+    points = grp[["x", "y"]].values
+    mids = grp.mol_id.values
+    is_core = grp.type.values == 1
+    mol_ids = np.unique(mids)
+    best = None
+    for a in mol_ids:
+        for b in mol_ids:
+            if b <= a:
+                continue
+            close = cdist(points[mids == a], points[mids == b]) < dist_contact
+            # A around B (A's beads touching B), then B around A
+            for wrapper, wrapped, touching in ((a, b, close.any(axis=1)), (b, a, close.any(axis=0))):
+                if touching.sum() < 2:
+                    continue
+                pts = points[mids == wrapper][touching]
+                core = points[(mids == wrapped) & is_core][0]
+                theta = np.sort(np.arctan2(pts[:, 1] - core[1], pts[:, 0] - core[0]))
+                gaps = np.diff(np.append(theta, theta[0] + 2*np.pi))
+                k = gaps.argmax()
+                angle = 2*np.pi - gaps[k]
+                if best is None or angle > best["angle"]:
+                    best = dict(wrapper=wrapper, wrapped=wrapped, points=pts, core=core,
+                                start=theta[(k + 1) % len(theta)], angle=angle)
+    return best
+
+def wrap_func(grp, details, dist_contact=1.5):
+    """Wrapping angle (radians) of one frame, maximum over ordered pairs of stars (see wrap_geometry)."""
+    if details["n_mol"] < 2:
+        return 0
+    geo = wrap_geometry(grp, dist_contact)
+    return 0. if geo is None else geo["angle"]
+
 def hull_func(grp,details):
     if details["n_mol"]<2:
         return 0
@@ -343,11 +413,6 @@ def cm_dist(grp, center=0):
     grp["sqdist"] = sub.x ** 2 + sub.y ** 2
     return (grp["sqdist"])
 
-def ete(grp,ctr):
-    #first = grp.loc[grp['at_id'] == grp['at_id'].min()][["x", "y"]]
-    last = grp.loc[grp['at_id'] == grp['at_id'].max()][["x", "y"]]
-    return np.sqrt((ctr.x-last.x)**2 + (ctr.y-last.y)**2)
-
 def asph(grp,center=0, pbc_L=0):
     if center == 0:
         ctr = grp.loc[grp.type == 1].head(1)[["x", "y"]]
@@ -374,8 +439,21 @@ def function_hist(seq, ini, final, nbins):
     return hist[0]
 
 def arm_definer(cgtraj, details):
-    Ntot=1+details["n_beads"]*details["functionality"]
-    cgtraj.loc[:,"arm"] = (((cgtraj.at_id-1)%Ntot - 1) // details["n_beads"] + 1)+details["functionality"]*(cgtraj.mol_id-1)
+    """
+    Label each particle with its arm (0 for the cores, 1..f for the first star, f+1..2f for the
+    second, ...). Within a star the at_id run from the core (lowest) to the tip of the last arm
+    (highest) and each arm occupies the same number of consecutive at_id, with or without a pin
+    at its start, so the arm length is taken from the at_id range of each star. Works also when
+    the pins (type 2) have been filtered out.
+    """
+    f = details["functionality"]
+    first = cgtraj.groupby("mol_id").at_id.transform("min")
+    last = cgtraj.groupby("mol_id").at_id.transform("max")
+    n_star = last - first + 1
+    if ((n_star - 1) % f != 0).any():
+        raise ValueError("arm_definer: the number of particles per star is not 1 + f * (arm length)")
+    arm_len = (n_star - 1) // f
+    cgtraj.loc[:, "arm"] = (cgtraj.at_id - first - 1) // arm_len + 1 + f*(cgtraj.mol_id - 1)
     cgtraj.loc[cgtraj.type == 1, "arm"] = 0
     return cgtraj
 

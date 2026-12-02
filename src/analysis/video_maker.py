@@ -19,9 +19,9 @@ with open('stelle_parameters.json',"r") as f:
     details = json.load(f)
 
 
-nskip=5
+nskip=1
 time_limit=1
-initial_skip=1000
+initial_skip=1750
 
 molcol=True
 armcol=False

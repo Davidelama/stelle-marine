@@ -3,6 +3,7 @@ import pandas as pd
 from copy import copy
 import re
 import os
+import tempfile
 
 
 def clean_timestep_file(input_path, output_path):
@@ -57,30 +58,36 @@ def lammpsdump_reader(file, cols=('at_id', 'mol_id', 'type', 'x', 'y', 'theta'))
     Reads the LAMMPSDUMP files (LAMMPS Trajectories) and stores the results
     in a pandas DataFrame
     """
-    clean_timestep_file(file,"temp.dat")
     ts = 'TIMESTEP'
     nbr = 'NUMBER'
     crd = 'ATOMS id'
     n_cols = len(cols)
     timesteps = []
     confs = []
-    with open("temp.dat", 'r') as f:
-        line = f.readline()
-        while line:
-            if ts in line:
-                timesteps.append(int(f.readline()))
-            if nbr in line:
-                n_atoms = int(f.readline())
-                for i in range(4):
-                    f.readline()
-            if crd in line:
-                coords = np.zeros((n_atoms, n_cols))
-                for i in range(n_atoms):
-                    line = f.readline().split()
-                    #print(timesteps[-1])
-                    coords[i] = np.array(line)
-                confs.append(coords)
+    # Unique temporary file, so that several scripts can read trajectories at the same time
+    fd, tmp_path = tempfile.mkstemp(prefix="lammpsdump_", suffix=".dat")
+    os.close(fd)
+    try:
+        clean_timestep_file(file, tmp_path)
+        with open(tmp_path, 'r') as f:
             line = f.readline()
+            while line:
+                if ts in line:
+                    timesteps.append(int(f.readline()))
+                if nbr in line:
+                    n_atoms = int(f.readline())
+                    for i in range(4):
+                        f.readline()
+                if crd in line:
+                    coords = np.zeros((n_atoms, n_cols))
+                    for i in range(n_atoms):
+                        line = f.readline().split()
+                        #print(timesteps[-1])
+                        coords[i] = np.array(line)
+                    confs.append(coords)
+                line = f.readline()
+    finally:
+        os.remove(tmp_path)
     confs = np.array(confs)
     n_atoms = confs.shape[1]
     n_frames = confs.shape[0]
@@ -95,7 +102,6 @@ def lammpsdump_reader(file, cols=('at_id', 'mol_id', 'type', 'x', 'y', 'theta'))
     data['timestep'] = np.repeat(np.array(timesteps), n_atoms)
     data['frame'] = np.repeat(np.arange(n_frames), n_atoms)
     data.set_index(['frame', 'timestep'], inplace=True)
-    os.remove("temp.dat")
     return data[list(cols)]
 
 def lammpsdump_writer(filename: str, data: pd.DataFrame, boxlen):
@@ -328,6 +334,9 @@ def get_details(name):
     rcutattr = 0.0
     epsattra = 0.0
     rcutattra = 0.0
+    Drotfactor = 1.0
+    exppass = True
+    mode = "prod"
     brownian = False
     contact = False
     seed_start = None
@@ -345,7 +354,7 @@ def get_details(name):
             brownian = True
         if "Dt" in el:
             Dt = float(re.findall(r"[-+]?\d*\.\d+|\d+", el)[0])
-        if "Dr" in el:
+        if re.match(r"Dr[-+\d.]", el):
             Dr = float(re.findall(r"[-+]?\d*\.\d+|\d+", el)[0])
         if "gm" in el:
             gamma = float(re.findall(r"[-+]?\d*\.\d+|\d+", el)[0])
@@ -393,6 +402,12 @@ def get_details(name):
             epsattra = float(re.findall(r"[-+]?\d*\.\d+|\d+", el)[0])
         if re.match(r"raa[-+\d.]", el):
             rcutattra = float(re.findall(r"[-+]?\d*\.\d+|\d+", el)[0])
+        if re.match(r"Rotf[-+\d.]", el):
+            Drotfactor = float(re.findall(r"[-+]?\d*\.\d+|\d+", el)[0])
+        if el == "noexp":
+            exppass = False
+        if el == "video":
+            mode = "test"
         if "ctc" in el:
             contact = True
         if "rll" in el:
@@ -404,7 +419,8 @@ def get_details(name):
                "r_int":r_int, "d_pass":d_pass, "r_pass":r_pass, "Dt_pass":Dt_pass, "gam_pass":gam_pass,
                "kn_pass":kn_pass, "en_pass":en_pass, "kt_pass":kt_pass, "et_pass":et_pass, "mu_pass":mu_pass,
                "kr_pass":kr_pass, "er_pass":er_pass, "mr_pass":mr_pass, "cap_pe":cap_pe, "core_pe":core_pe, "seed_start": seed_start,"ghost": ghost,
-               "contact":contact,"rolling":rolling,"epsattr":epsattr,"rcutattr":rcutattr,"epsattra":epsattra,"rcutattra":rcutattra}
+               "contact":contact,"rolling":rolling,"epsattr":epsattr,"rcutattr":rcutattr,"epsattra":epsattra,"rcutattra":rcutattra,
+               "Drotfactor":Drotfactor, "exppass":exppass, "mode":mode}
     # print(details)
     return details
 
@@ -480,6 +496,14 @@ def get_name(details, prefix=True):
     rcutattra = details.get("rcutattra", 0.0)
     if epsattra > 0:
         suff += f"_eaa{epsattra:.3f}_raa{rcutattra:.1f}"
+    if details["d_pass"] > 0:
+        Drotfactor = details.get("Drotfactor", 1.0)
+        if Drotfactor != 1.0:
+            suff += f"_Rotf{Drotfactor:.2f}"
+        if not details.get("exppass", True):
+            suff += "_noexp"
+    if details.get("mode", "prod") == "test":
+        suff += "_video"
     if not prefix:
         pref=""
     name = f'{pref}n{n_beads:03d}_f{functionality:03d}_rc{r_core:.2f}_rb{r_bond:.2f}_rcb{r_cbond:.2f}' + suff

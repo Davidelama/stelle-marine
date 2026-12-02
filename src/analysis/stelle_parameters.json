@@ -1,6 +1,6 @@
 {
     "n_beads": 11,
-    "n_mol": 2,
+    "n_mol": 1,
     "functionality": 3,
     "r_core": 0.67,
     "r_bond": 1.13,
@@ -33,5 +33,8 @@
     "cap_pe": 3.1,
     "seed_start": null,
     "contact": 1,
-    "rolling": 1
+    "rolling": 1,
+    "Drotfactor": 1.0,
+    "exppass": true,
+    "mode": "prod"
 }

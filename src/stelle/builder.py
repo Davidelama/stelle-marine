@@ -395,9 +395,10 @@ class LammpsLangevinInput:
         inpass= 2/5 * mass_pass * daisy.details["r_pass"]**2
         grotpass= 9.5
         Drotpass = 4.4
-        if daisy.details["cap_pe"]>0:
+        if daisy.details["cap_pe"]>0 and daisy.details.get("exppass", True):
             grotpass = 8.4e+00
             Drotpass = 5.5e-01
+        Drotpass *= daisy.details.get("Drotfactor", 1.0)
         self.tau_pass=1/daisy.details["gam_pass"]
         self.tau_rot_pass=1/grotpass
 

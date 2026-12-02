@@ -4,6 +4,8 @@ from pathlib import Path
 
 import pandas as pd
 import numpy as np
+import pyarrow as pa
+import pyarrow.parquet as pq
 from stelle.IO import reconstruct_traj
 from stelle.IO import reconstruct_cores
 from stelle.IO import get_name
@@ -12,6 +14,12 @@ from stelle.stelle_analysis import MarStatProp
 from stelle.stelle_analysis import MarDynProp
 from stelle.stelle_analysis import MarItrProp
 from stelle.stelle_analysis import MarCapProp
+from stelle.stelle_analysis import compute_arm_ete
+
+# Version of the arm_ete column, stored in the static parquet metadata. Version 2: correct arm
+# labels with the pins (arm_definer) and each star measured from its own core. Version 3: root
+# mean square core-tip distance (before: square root of the mean distance).
+ARM_ETE_VERSION = "3"
 
 
 class AnalysisPipeline:
@@ -132,8 +140,23 @@ class AnalysisPipeline:
         bname = self.__str__() + '_static_properties_binning.csv'
         outdir = self.__mkoutdir(outdir)
         stat = self.static_properties
-        stat.to_parquet(outdir / fname)
+        write_static_parquet(stat, outdir / fname)
         stat.binning.to_csv(outdir / bname)
+
+    def static_arm_ete_outdated(self, outdir):
+        """True if a saved static file exists but its arm_ete is older than ARM_ETE_VERSION."""
+        fname = Path(outdir) / self.__str__() / (self.__str__() + '_static_properties.pqt')
+        if not fname.exists():
+            return False
+        meta = pq.read_schema(fname).metadata or {}
+        return meta.get(b"arm_ete_version", b"").decode() != ARM_ETE_VERSION
+
+    def update_arm_ete(self, outdir):
+        """Recompute only arm_ete and replace it in the saved static file; the other columns are kept."""
+        fname = Path(outdir) / self.__str__() / (self.__str__() + '_static_properties.pqt')
+        stat = pd.read_parquet(fname)
+        stat["arm_ete"] = compute_arm_ete(self.traj, self.details).reindex(stat.index)
+        write_static_parquet(stat, fname)
 
     def load_dynamical_properties(self, input_dir):
         fname = self.__str__() + '_dynamical_properties.csv'
@@ -159,6 +182,23 @@ class AnalysisPipeline:
         itr.to_csv(outdir / fname)
         itr.cdf.to_parquet(outdir / cname)
 
+    def missing_interaction_properties(self, outdir):
+        """Interaction quantities not yet in the saved interaction file (all of them if there is no file)."""
+        fname = Path(outdir) / self.__str__() / (self.__str__() + '_interaction_properties.csv')
+        if not fname.exists():
+            return list(MarItrProp.QUANTITIES)
+        saved = pd.read_csv(fname, nrows=0).columns
+        return [q for q in MarItrProp.QUANTITIES if q not in saved]
+
+    def update_interaction_properties(self, outdir, quantities):
+        """Compute only the given interaction quantities and add (or overwrite) them in the saved
+        interaction file; the other columns and the core distances are kept as they are."""
+        fname = Path(outdir) / self.__str__() / (self.__str__() + '_interaction_properties.csv')
+        itr = pd.read_csv(fname, index_col="timestep")
+        new = MarItrProp(self.traj, None, self.details, quantities=quantities, cdf=False).itr_data
+        itr = itr.drop(columns=list(quantities), errors="ignore").join(new)
+        itr.to_csv(fname)
+
     def load_capture_properties(self, input_dir):
         fname = self.__str__() + '_capture_properties.csv'
         self._capture = pd.read_csv(input_dir / fname)
@@ -168,3 +208,11 @@ class AnalysisPipeline:
         outdir = self.__mkoutdir(outdir)
         cap = self.capture_properties
         cap.to_csv(outdir / fname)
+
+
+def write_static_parquet(stat, fname):
+    """Save the static properties, tagging the file with the arm_ete version."""
+    table = pa.Table.from_pandas(stat)
+    meta = dict(table.schema.metadata or {})
+    meta[b"arm_ete_version"] = ARM_ETE_VERSION.encode()
+    pq.write_table(table.replace_schema_metadata(meta), fname)
